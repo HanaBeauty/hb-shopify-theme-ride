@@ -9,6 +9,16 @@
     })(window,document,'script','dataLayer','GTM-K7PJG6W');</script>
     <!-- End Google Tag Manager -->
 
+    <!-- Google Ads conversion tracking -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=AW-17949641591"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      gtag('js', new Date());
+      gtag('config', 'AW-17949641591');
+    </script>
+    <!-- End Google Ads conversion tracking -->
+
     <!-- Added by AVADA SEO Suite -->
     {% render 'avada-seo' %}
     <!-- /Added by AVADA SEO Suite -->
@@ -608,6 +618,52 @@
       }
     }
   });
+</script>
+
+<script>
+  (function () {
+    var path = window.location.pathname || '';
+    var isConversionPage = path.indexOf('/thank_you') !== -1 || path.indexOf('/orders/') !== -1;
+
+    if (!isConversionPage || typeof window.gtag !== 'function') {
+      return;
+    }
+
+    var transactionId = '';
+    var conversionValue = 1.0;
+    var conversionCurrency = 'BRL';
+
+    if (window.Shopify && window.Shopify.checkout) {
+      transactionId = window.Shopify.checkout.order_id || window.Shopify.checkout.token || '';
+      conversionValue = Number(window.Shopify.checkout.total_price || 1);
+      conversionCurrency = window.Shopify.checkout.currency || 'BRL';
+    }
+
+    var dedupeKey = 'google_ads_conversion_' + (transactionId || path);
+
+    try {
+      if (window.sessionStorage && window.sessionStorage.getItem(dedupeKey)) {
+        return;
+      }
+    } catch (err) {
+      // no-op: ignore sessionStorage access issues
+    }
+
+    gtag('event', 'conversion', {
+      send_to: 'AW-17949641591/NG5QCI3Hy_cbEPeWh-9C',
+      value: conversionValue,
+      currency: conversionCurrency,
+      transaction_id: String(transactionId)
+    });
+
+    try {
+      if (window.sessionStorage) {
+        window.sessionStorage.setItem(dedupeKey, '1');
+      }
+    } catch (err) {
+      // no-op: ignore sessionStorage access issues
+    }
+  })();
 </script>
 
    </body>
