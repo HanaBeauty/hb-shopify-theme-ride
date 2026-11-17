@@ -10,12 +10,20 @@ Please exercise caution as any changes made to this file may be overwritten.
 {% assign customer_json = customer.metafields.essential_loyalty.landing_page.value | json %}
 
 <style>
+  {%- comment -%}
+    ⚠️ A blank setting must emit NOTHING, not an empty declaration (#1216).
+    `--x: ;` is a VALID custom property with an empty value, so `var(--x, fallback)` substitutes the
+    EMPTY value rather than the fallback — the using declaration then dies at computed-value time.
+    That is why `border: 2px solid var(--essential-button-border-color)` produced no border at all
+    on every shop: the property was present, just empty. Only these four settings ship without a
+    schema default, so only these can be blank; the rest always carry a value.
+  {%- endcomment -%}
   :root {
-    --essential-heading-font-family: {{ s.heading_font_family }};
-    --essential-text-font-family: {{ s.text_font_family }};
+    {%- if s.heading_font_family != blank %}--essential-heading-font-family: {{ s.heading_font_family | remove: '<' }};{% endif -%}
+    {%- if s.text_font_family != blank %}--essential-text-font-family: {{ s.text_font_family | remove: '<' }};{% endif -%}
     --essential-heading-color: {{ s.heading_color }};
     --essential-text-color: {{ s.text_color }};
-    --essential-page-background-color: {{ s.page_background_color }};
+    {%- if s.page_background_color != blank %}--essential-page-background-color: {{ s.page_background_color }};{% endif -%}
     --essential-page-max-width: {{ s.page_max_width }}px;
     --essential-border-radius: {{ s.border_radius }}px;
     --essential-heading-font-size: {{ s.heading_font_size }}px;
@@ -27,7 +35,7 @@ Please exercise caution as any changes made to this file may be overwritten.
     --essential-button-text-color: {{ s.button_text_color }};
     --essential-button-hover-background-color: {{ s.button_hover_background_color }};
     --essential-button-hover-text-color: {{ s.button_hover_text_color }};
-    --essential-button-border-color: {{ s.button_border_color }};
+    {%- if s.button_border_color != blank %}--essential-button-border-color: {{ s.button_border_color }};{% endif -%}
     --essential-button-font-size: {{ s.button_font_size }}px;
     --essential-button-padding-x: {{ s.button_padding_x }}px;
     --essential-button-padding-y: {{ s.button_padding_y }}px;
@@ -75,13 +83,39 @@ Please exercise caution as any changes made to this file may be overwritten.
 
 <script>
   window.HoneyProxyPrefix = "{{ metafield.proxy_prefix }}";
+  /* #1928: this section may appear more than once on a page, so a merchant can put a theme
+   * section between our blocks. Only the first copy may load Alpine and register the stores.
+   * Without this flag every copy adds a load listener, they all run before Alpine has arrived,
+   * the window.Alpine check below passes in each, and two Alpines render every x-for list twice.
+   * Each copy would also register the customer store again and fetch the customer twice. */
+  if (!window.EssentialLoyaltyLandingBooted) {
+  window.EssentialLoyaltyLandingBooted = true;
+  /* Skip Alpine injection if the host theme already ships it (e.g. Pixel Union
+   * Empire family). A second Alpine triggers Alpine.start() twice and renders
+   * every x-for list as duplicate sibling DOM (3 rewards displayed as 6). */
+  /* ⚠️ Pinned version + Subresource Integrity (#1762). This section is written into every
+   * merchant's live theme, so an unpinned "latest" from a public CDN was the one place a
+   * compromised package release or CDN could run script on every storefront at once (the
+   * October 2026 checkout-hijack wave abused exactly that kind of channel). Bumping Alpine
+   * means a new version AND a new hash, computed from the exact file:
+   *   curl -sL <url> | openssl dgst -sha384 -binary | openssl base64 -A
+   * The same version is bundled by the theme extension (package.json `alpinejs`). */
   window.addEventListener('load', function () {
+    if (window.Alpine || window.deferLoadingAlpine) return;
     [
-      "https://unpkg.com/alpinejs",
-      "https://cdn.jsdelivr.net/npm/@alpinejs/mask@3.x.x/dist/cdn.min.js"
-    ].forEach(function (src) {
+      {
+        src: "https://cdn.jsdelivr.net/npm/alpinejs@3.17.4/dist/cdn.min.js",
+        integrity: "sha384-5/joNqFnRyVWzXp99bHot6RHG+EksGp+USSgZwPar7T9SD9PKKER37n/8bXBAZGd"
+      },
+      {
+        src: "https://cdn.jsdelivr.net/npm/@alpinejs/mask@3.17.4/dist/cdn.min.js",
+        integrity: "sha384-/KspnSacpGaqcz8joSHdVfpHZ88hbPkiK9WAHDalFjff9wBO4VQWravNauBX2g88"
+      }
+    ].forEach(function (lib) {
       var script = document.createElement('script');
-      script.src = src;
+      script.src = lib.src;
+      script.integrity = lib.integrity;
+      script.crossOrigin = 'anonymous';
       script.defer = true;
       document.body.appendChild(script);
     });
@@ -96,6 +130,11 @@ Please exercise caution as any changes made to this file may be overwritten.
         var translatedText = text[this.locale] || text[this.fallback] || text['en'];
 
         if (properties) {
+          // #1623: one name per meaning — a history entry's reward and tier read as
+          // `{reward_title}` / `{tier_title}`, the older `{title}` / `{tier_name}` still fill.
+          properties = Object.assign({}, properties);
+          if (properties.reward_title == null && properties.title != null) properties.reward_title = properties.title;
+          if (properties.tier_title == null && properties.tier_name != null) properties.tier_title = properties.tier_name;
           Object.keys(properties).forEach(function(key) {
             var searchStr = '{' + key + '}';
             var value = properties[key];
@@ -103,6 +142,18 @@ Please exercise caution as any changes made to this file may be overwritten.
               translatedText = translatedText.replace(searchStr, value);
             }
           });
+          // #1623 §11: the program-wide points name, agreeing with the text's own number.
+          if (translatedText.indexOf('{points_name}') !== -1) {
+            var names = ({{ metafield.shop.points_name | json }}) || {};
+            var count = properties.points != null ? properties.points : properties.customPoints;
+            var form = Number(count) === 1 ? 'singular' : 'plural';
+            var map = names[form] || {};
+            var name = map[this.locale] || map[this.fallback] || map['en'] || (form === 'singular' ? 'point' : 'points');
+            translatedText = translatedText.split('{points_name}').join(name);
+          }
+          // #1623: a history entry built before order names were stored has none until the
+          // customer's metafield is rebuilt — it reads without the reference, never "{order_name}".
+          translatedText = translatedText.split('{order_name}').join('').replace(/\s+$/, '');
         }
 
         return translatedText;
@@ -112,7 +163,59 @@ Please exercise caution as any changes made to this file may be overwritten.
     Alpine.store('shop', {{ metafield | json }})
 
     Alpine.store('customer', {
+      /* Two different questions, and conflating them WAS the #1282 bug: this flag answers "is
+         someone logged into Shopify", `payload` answers "do we have a loyalty record for them".
+         Every other storefront surface (floating widget, legacy proxy, customer accounts) creates
+         that record on first contact; this page only ever read a cached copy from the customer
+         metafield, so a logged-in non-member rendered `referral_code=undefined` and a tier bar with
+         the same tier at both ends, on every reload, forever. */
+      hasShopifyCustomer: {% if customer %}true{% else %}false{% endif %},
+      shopifyCustomerId: {% if customer %}{{ customer.id }}{% else %}null{% endif %},
       payload: {% if customer %}{{ customer_json }}{% else %}null{% endif %},
+      /* True only while the first bootstrap request is in flight. Blocks use it to render NEITHER
+         the member nor the non-member state for that moment, rather than flashing "join" at someone
+         who is one request away from being a member. */
+      bootstrapping: false,
+      init() {
+        /* Alpine calls this when the store is registered. Nothing else could break the cycle:
+           refresh() is otherwise only called by the earn/redeem blocks after a successful action,
+           and those already require a customer record to exist. */
+        if (!this.hasShopifyCustomer || this.payload !== null) return;
+        /* ⚠️ This CHECKS a stamp; it does not write one. The first cut stamped "bootstrapped"
+           before the request and skipped on any later load, which broke the exact flow this whole
+           change exists for: a merchant created a second account in the same browser, the stamp
+           from the first one was still there, no request was made, and the page showed the join CTA
+           to a logged-in customer. Measured on 1820ab-83: TWO new accounts, ONE proxy call.
+           It broke a plain reload too — the metafield write is async, so the second load of a
+           brand-new customer still has no payload and needed the request just as much.
+           Only a bootstrap that RETURNED NOTHING stamps (see refresh), and the stamp is per
+           customer, so one unsyncable customer cannot mute the next one. */
+        try {
+          if (sessionStorage.getItem(this.stampKey())) {
+            /* ⚠️ `bootstrapping` MUST stay true on this path. Blocks read
+               `!authenticated() && !bootstrapping` as "show the join CTA", so returning with it
+               false tells a logged-in customer to create an account — byte for byte the symptom
+               this change exists to remove, reached from a stamped failure instead of a missing
+               request. Unknown state renders neither branch, which is the honest answer. */
+            this.bootstrapping = true;
+
+            return;
+          }
+        } catch (e) { /* storage blocked (private mode) — just do the request */ }
+        this.refresh();
+      },
+      /* Per CUSTOMER, not per session: the session is shared by everyone who logs in on this
+         browser, which is precisely how the first version failed. */
+      stampKey() {
+        return 'essential_loyalty_bootstrap_failed:' + this.shopifyCustomerId;
+      },
+      stamp(failed) {
+        try {
+          failed
+            ? sessionStorage.setItem(this.stampKey(), '1')
+            : sessionStorage.removeItem(this.stampKey());
+        } catch (e) { /* storage blocked — nothing to remember, every load simply retries */ }
+      },
       authenticated() {
         return this.payload !== null;
       },
@@ -129,11 +232,49 @@ Please exercise caution as any changes made to this file may be overwritten.
         return this.payload.points;
       },
       refresh() {
-        if (!this.payload) return;
+        /* Gated on the SHOPIFY customer, not on `payload`. The old `if (!this.payload) return`
+           made this unreachable in exactly the case that needed it: no metafield meant no payload,
+           which meant the one call that would have created the record was never made. A genuinely
+           logged-out visitor still issues no request. */
+        if (!this.hasShopifyCustomer) return;
+        this.bootstrapping = true;
         return fetch(HoneyProxyPrefix + '/proxy/api/customer.json')
           .then(response => response.json())
-          .then(({ data }) => {
-            this.payload = { ...data };
+          .then(json => {
+            /* ⚠️ An `{"errors": …}` body has NO `data` key at all — ProxyAPIController answers a
+               bad proxy signature or an unknown shop that way. Destructuring it yields `undefined`,
+               which becomes `null`, which would be recorded as "this customer cannot be resolved":
+               a statement about the REQUEST dressed up as one about the customer. Treated like a
+               rejected fetch instead — state stays unknown, nothing is stamped, the next load
+               tries again. */
+            if (!json || !('data' in json)) return;
+
+            /* `json.data || null`, NEVER a spread: the endpoint answers {"data": null} when the
+               request carries no logged_in_customer_id, and spreading null yields {} — which is not
+               null, so authenticated() would start returning true for a logged-out visitor and
+               points() would return undefined. */
+            this.payload = json.data || null;
+            /* THE only "stop asking" signal, and a definitive one: the endpoint resolved the
+               request and had no customer to give (deleted in Shopify, a sync that keeps failing).
+               A payload CLEARS any earlier stamp, so nothing transient becomes permanent. */
+            this.stamp(this.payload === null);
+            this.bootstrapping = false;
+          })
+          .catch(() => {
+            /* ⚠️ Deliberately leaves `bootstrapping` TRUE, and deliberately swallows. A rejected
+               fetch (offline, 5xx, or an HTML error page that response.json() chokes on) tells us
+               NOTHING about whether this customer is a member — and blocks read
+               `!authenticated() && !bootstrapping` as "show the join CTA", so clearing the flag
+               here would invite a logged-in customer to create an account. Showing neither state is
+               the honest outcome. Without the catch this was also an unhandled rejection on the
+               merchant's storefront: init() calls refresh() fire-and-forget, unlike every earn/redeem
+               caller, which awaits it inside a try/catch.
+
+               ⚠️ And it does NOT stamp. The paragraph above says a rejection tells us nothing about
+               this customer; recording it as "unresolvable for the rest of the session" would
+               contradict exactly that, and one 502 during a deploy would then mute the bootstrap
+               and show the join CTA to a real member. The case the stamp exists for — a customer
+               who can never be resolved — arrives as a 200 with `"data": null`, handled above. */
           });
       },
       actionCompleted(id) {
@@ -142,11 +283,24 @@ Please exercise caution as any changes made to this file may be overwritten.
       },
     })
   })
+  }
 </script>
+
+<div id="essential-loyalty-landing-page" style="max-width: var(--essential-page-max-width); margin: 0 auto;">
+  {% for block in section.blocks %}
+    {% case block.type %}
+      {% when '@app' %}
+        {% render block %}
+    {% endcase %}
+  {% endfor %}
+</div>
 
 {% schema %}
 {
   "name": "Landing Page Settings",
+  "blocks": [
+    { "type": "@app" }
+  ],
   "settings": [
     {
       "type": "header",
